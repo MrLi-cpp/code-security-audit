@@ -1,0 +1,496 @@
+#!/bin/bash
+#
+# 代码安全审查 CLI — /check
+# 用法: ./check [项目路径] [--url=https://your-site.com]
+#
+
+PROJECT_PATH="${1:-.}"
+TARGET_URL=""
+REPORT_FILE="security-audit-report-$(date +%Y%m%d-%H%M%S).md"
+
+# 解析参数
+for arg in "$@"; do
+  case $arg in
+    --url=*) TARGET_URL="${arg#*=}" ;;
+  esac
+done
+
+cd "$PROJECT_PATH"
+PROJECT_NAME=$(basename "$(pwd)")
+
+# 颜色（当前终端不支持 ANSI，设为空，靠 emoji 区分）
+RED=''
+GREEN=''
+YELLOW=''
+BLUE=''
+CYAN=''
+NC=''
+
+# 计数器
+PASSED=0
+FAILED=0
+WARNING=0
+
+# 结果数组
+declare -a RESULTS
+
+# ==========================================
+# 辅助函数
+# ==========================================
+
+function check_item() {
+  local id="$1"
+  local name="$2"
+  local severity="$3"
+  local cmd="$4"
+  local manual_note="${5:-}"
+
+  printf "  [%s] %s ... " "$id" "$name"
+
+  local exit_code=0
+  eval "$cmd" >/dev/null 2>&1 || exit_code=$?
+
+  if [ $exit_code -eq 0 ]; then
+    printf "${GREEN}✅ 通过${NC}\n"
+    RESULTS+=("|$id|$name|$severity|✅ 通过||")
+    ((PASSED++))
+  else
+    if [ -n "$manual_note" ]; then
+      printf "${YELLOW}⏳ 待人工验证${NC} ($manual_note)\n"
+      RESULTS+=("|$id|$name|$severity|⏳ 待验证|$manual_note|")
+      ((WARNING++))
+    else
+      printf "${RED}❌ 不通过${NC}\n"
+      RESULTS+=("|$id|$name|$severity|❌ 不通过||")
+      ((FAILED++))
+    fi
+  fi
+}
+
+function grep_check() {
+  local id="$1"
+  local name="$2"
+  local severity="$3"
+  local pattern="$4"
+  local exclude="${5:---exclude-dir=node_modules --exclude-dir=.git --exclude-dir=dist --exclude-dir=build --exclude-dir=references --exclude=check}"
+
+  printf "  [%s] %s ... " "$id" "$name"
+
+  local hits
+  hits=$(grep -r -E "$pattern" $exclude . 2>/dev/null | grep -v ".env" | grep -v "package-lock" | grep -v "yarn.lock" | grep -v "README.md" | grep -v ".md:" | head -5)
+
+  if [ -z "$hits" ]; then
+    printf "${GREEN}✅ 通过${NC}\n"
+    RESULTS+=("|$id|$name|$severity|✅ 通过|未发现匹配|")
+    ((PASSED++))
+  else
+    printf "${RED}❌ 不通过${NC}\n"
+    echo "      发现匹配:" >&2
+    echo "$hits" | while read -r line; do
+      echo "        → ${line:0:120}" >&2
+    done
+    RESULTS+=("|$id|$name|$severity|❌ 不通过|发现匹配代码，需人工复核|")
+    ((FAILED++))
+  fi
+}
+
+function file_exists_check() {
+  local id="$1"
+  local name="$2"
+  local severity="$3"
+  local filepath="$4"
+
+  printf "  [%s] %s ... " "$id" "$name"
+
+  if [ -f "$filepath" ]; then
+    printf "${GREEN}✅ 存在${NC}\n"
+    RESULTS+=("|$id|$name|$severity|✅ 存在||")
+    ((PASSED++))
+  else
+    printf "${YELLOW}⚠️ 未找到${NC}\n"
+    RESULTS+=("|$id|$name|$severity|⚠️ 未找到|建议创建该文件|")
+    ((WARNING++))
+  fi
+}
+
+# ==========================================
+# 开始审计
+# ==========================================
+
+echo ""
+echo "╔════════════════════════════════════════════════════════════════╗"
+echo "║           🔒 代码安全审查 — Code Security Audit                ║"
+echo "║              项目: $PROJECT_NAME"
+echo "║              时间: $(date '+%Y-%m-%d %H:%M:%S')"
+echo "╚════════════════════════════════════════════════════════════════╝"
+echo ""
+
+# 检测技术栈
+TECH_STACK=""
+if [ -f "package.json" ]; then
+  TECH_STACK="Node.js"
+  echo "📦 检测到技术栈: ${CYAN}Node.js${NC}"
+  if [ -f "package-lock.json" ]; then
+    LOCK_FILE="package-lock.json"
+  elif [ -f "yarn.lock" ]; then
+    LOCK_FILE="yarn.lock"
+  elif [ -f "pnpm-lock.yaml" ]; then
+    LOCK_FILE="pnpm-lock.yaml"
+  else
+    LOCK_FILE=""
+  fi
+elif [ -f "requirements.txt" ] || [ -f "pyproject.toml" ]; then
+  TECH_STACK="Python"
+  echo "📦 检测到技术栈: ${CYAN}Python${NC}"
+elif [ -f "go.mod" ]; then
+  TECH_STACK="Go"
+  echo "📦 检测到技术栈: ${CYAN}Go${NC}"
+elif [ -f "Cargo.toml" ]; then
+  TECH_STACK="Rust"
+  echo "📦 检测到技术栈: ${CYAN}Rust${NC}"
+else
+  TECH_STACK="Unknown"
+  echo "📦 检测到技术栈: ${YELLOW}Unknown${NC} (通用检查模式)"
+fi
+echo ""
+
+# ==========================================
+# 模块一: 安全漏洞扫描
+# ==========================================
+
+echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "  模块一: 安全漏洞扫描 (Security Vulnerabilities)"
+echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo ""
+
+# 1.1 注入类
+
+echo "  ── 1.1 注入类漏洞 ──"
+grep_check "1-1-1" "SQL 注入: 参数化查询" "高危" "query\s*\(.*['\"]\s*\+|query\s*\(\s*\`.*\$\{|String\.format|\.format\s*\(.*SELECT|\.format\s*\(.*INSERT|\.format\s*\(.*UPDATE|\.format\s*\(.*DELETE"
+grep_check "1-1-2" "NoSQL 注入: 用户输入作为查询键" "高危" "find\s*\(\s*\{.*\$\{|find\s*\(\s*req\.|find\s*\(\s*body"
+grep_check "1-1-3" "命令注入: exec/spawn 拼接用户输入" "高危" "exec\s*\(.*\+|spawn\s*\(.*\+|execSync\s*\(.*\+|shell_exec\s*\(.*\."
+echo ""
+
+# 1.2 认证与授权
+
+echo "  ── 1.2 认证与授权 ──"
+grep_check "1-2-2" "密码存储: 禁止 MD5/SHA1/明文" "高危" "md5\s*\(|sha1\s*\(|\.hash\s*=\s*['\"][^'\"]+['\"]|password\s*:\s*['\"]"
+check_item "1-2-1" "登录态全覆盖" "高危" "grep -r 'requireAuth\|isAuthenticated\|authMiddleware\|verifyToken' . --include='*.js' --include='*.ts' --include='*.py' --include='*.go' --exclude-dir=node_modules --exclude-dir=.git 2>/dev/null | head -1" "需人工遍历路由表确认"
+check_item "1-2-4" "水平越权防护" "高危" "grep -r 'user_id\|owner_id\|created_by' . --include='*.js' --include='*.ts' --include='*.py' --include='*.go' --exclude-dir=node_modules 2>/dev/null | grep -E 'req\.user|current_user|session' | head -1" "需人工抽样测试"
+check_item "1-2-5" "垂直越权防护" "高危" "grep -r 'isAdmin\|hasRole\|requireAdmin\|adminOnly' . --include='*.js' --include='*.ts' --include='*.py' --include='*.go' --exclude-dir=node_modules 2>/dev/null | head -1" "需人工确认中间件挂载位置"
+echo ""
+
+# 1.3 敏感数据
+
+echo "  ── 1.3 敏感数据泄露 ──"
+grep_check "1-3-1" "硬编码密钥排查" "高危" "api_key\s*=\s*['\"][^'\"]{10,}|secret\s*=\s*['\"][^'\"]{10,}|private_key|password\s*=\s*['\"][^'\"]{5,}|-----BEGIN"
+
+# .env 保护: 如果项目没有 .env 文件则标记为不适用
+printf "  [1-3-2] .env 文件保护 ... "
+if [ -f ".env" ] || [ -f ".env.local" ] || [ -f ".env.production" ]; then
+  if [ -f ".gitignore" ] && grep -q '\.env' .gitignore; then
+    echo "✅ 通过"
+    RESULTS+=("|1-3-2|.env 文件保护|高危|✅ 通过||")
+    ((PASSED++))
+  else
+    echo "❌ 不通过 (.env 已存在但未加入 .gitignore)"
+    RESULTS+=("|1-3-2|.env 文件保护|高危|❌ 不通过|.env 存在但未被 .gitignore 保护|")
+    ((FAILED++))
+  fi
+else
+  echo "⛔ 不适用 (本项目无 .env 文件)"
+  RESULTS+=("|1-3-2|.env 文件保护|高危|⛔ 不适用|本项目未使用 .env|")
+fi
+
+check_item "1-3-3" "错误信息脱敏" "高危" "grep -r 'stack\|trace\|debug\|errorHandler\|catch.*err' . --include='*.js' --include='*.ts' --exclude-dir=node_modules 2>/dev/null | grep -v 'node_modules' | head -1" "需人工确认生产环境返回内容"
+echo ""
+
+# 1.4 文件安全
+
+echo "  ── 1.4 文件与路径安全 ──"
+grep_check "1-4-1" "文件上传校验" "高危" "multer\|upload\|\.single\|\.array\|multipart"
+grep_check "1-4-4" "目录遍历防护" "高危" "\.\./|\.\\\.\\|file\s*=.*req\.|path\.join.*req\."
+echo ""
+
+# 1.5 前端专项
+
+echo "  ── 1.5 前端专项 ──"
+grep_check "1-5-1" "XSS: 输出编码" "高危" "innerHTML\s*=|document\.write\s*\(|dangerouslySetInnerHTML|v-html"
+grep_check "1-5-3" "DOM 型 XSS" "高危" "location\.hash.*innerHTML|window\.name.*innerHTML|document\.URL.*eval|location\.href.*eval"
+grep_check "1-5-4" "CSRF 防护" "高危" "csrf|sameSite|xsrf|X-CSRF"
+echo ""
+
+# 1.6 依赖
+
+echo "  ── 1.6 依赖与供应链 ──"
+if [ "$TECH_STACK" = "Node.js" ]; then
+  if [ -n "$LOCK_FILE" ]; then
+    check_item "1-6-2" "版本锁定文件存在" "必查" "test -f $LOCK_FILE" ""
+  else
+    echo "  [1-6-2] 版本锁定文件 ${YELLOW}⚠️ 未找到${NC} (package-lock.json / yarn.lock / pnpm-lock.yaml)"
+    RESULTS+=("|1-6-2|版本锁定文件|必查|⚠️ 未找到|建议添加锁文件|")
+    ((WARNING++))
+  fi
+
+  if command -v npm &> /dev/null; then
+    echo ""
+    echo "  运行 npm audit..."
+    npm audit --audit-level=high 2>&1 | head -20 || true
+    echo ""
+  fi
+elif [ "$TECH_STACK" = "Python" ]; then
+  if command -v pip-audit &> /dev/null; then
+    echo ""
+    echo "  运行 pip-audit..."
+    pip-audit 2>&1 | head -20 || true
+    echo ""
+  fi
+fi
+echo ""
+
+# ==========================================
+# 模块二: 功能逻辑
+# ==========================================
+
+echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "  模块二: 功能逻辑与 Bug 排查 (Functional Audit)"
+echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo ""
+
+# 2.1 边界与异常
+
+echo "  ── 2.1 边界与异常处理 ──"
+check_item "2-1-1" "输入校验全覆盖" "高危" "grep -r 'Joi\|Zod\|class-validator\|Pydantic\|express-validator\|validator' . --include='*.js' --include='*.ts' --include='*.py' --exclude-dir=node_modules 2>/dev/null | head -1" "需人工确认所有路由均有校验"
+check_item "2-1-3" "异步异常捕获" "高危" "grep -r 'try.*await\|\.catch\|unhandledRejection\|exception_filter\|errorHandler\|error_handler' . --include='*.js' --include='*.ts' --include='*.py' --exclude-dir=node_modules 2>/dev/null | head -1" "需人工确认所有 async 函数有 try/catch"
+grep_check "2-1-5" "错误处理统一" "必查" "res\.status\(500\)\.send\(err\)|res\.status\(500\)\.json\(err\)|throw err;|throw error;"
+echo ""
+
+# 2.2 并发
+
+echo "  ── 2.2 并发与竞态条件 ──"
+grep_check "2-2-1" "原子操作" "高危" "count.*-\s*1|balance.*-\s*|stock.*-\s*1|UPDATE.*SET.*=.*\+\s*1|UPDATE.*SET.*=.*-\s*1"
+check_item "2-2-3" "幂等性设计" "中危" "grep -r 'idempotent\|幂等\|dedup\|duplicate\|unique.*key' . --include='*.js' --include='*.ts' --include='*.py' --exclude-dir=node_modules 2>/dev/null | head -1" "支付/订单/回调接口需人工确认"
+echo ""
+
+# 2.3 业务逻辑
+
+echo "  ── 2.3 业务逻辑完整性 ──"
+grep_check "2-3-2" "状态机流转" "高危" "status.*===.*paid.*cancel|status.*===.*refund|canTransition\|isValidTransition\|status.*flow"
+grep_check "2-3-5" "数据库事务" "高危" "BEGIN TRANSACTION\|beginTransaction\|\.transaction\|db\.transaction\|with_transaction"
+echo ""
+
+# 2.4 配置
+
+echo "  ── 2.4 配置与环境 ──"
+file_exists_check "2-4-1" "环境配置隔离 (.env*)" "必查" ".env.example"
+grep_check "2-4-3" "CORS 白名单精确配置" "中危" "cors\s*\(\s*\{.*origin.*:\s*\\*\|cors\s*\(\s*\{.*origin.*:\s*true"
+echo ""
+
+# ==========================================
+# 模块三: 代码质量
+# ==========================================
+
+echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "  模块三: 代码质量与冗余清理 (Quality & Dead Code)"
+echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo ""
+
+echo "  ── 3.1 无用代码 ──"
+grep_check "3-1-4" "调试语句清理" "必查" "console\.log\|console\.warn\|console\.error\|debugger;\|print\s*\(|fmt\.Println\|var_dump\s*\("
+check_item "3-1-1" "注释代码清理" "建议" "grep -r '/\*.*\n.*\n.*\*/' . --include='*.js' --include='*.ts' --include='*.py' --exclude-dir=node_modules 2>/dev/null | head -1 || true" "需人工确认被注释代码是否可删除"
+echo ""
+
+# 3.3 性能
+
+echo "  ── 3.3 性能隐患 ──"
+grep_check "3-3-1" "N+1 查询" "中危" "for.*await\|for.*\.find\|for.*\.query\|for.*\.getOne"
+grep_check "3-3-2" "大文件流式处理" "中危" "readFileSync.*large\|readFileSync.*upload\|fs\.readFile.*buffer"
+echo ""
+
+# ==========================================
+# 模块四: Git & 部署
+# ==========================================
+
+echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "  模块四: 版本控制与部署安全 (Git & Deployment)"
+echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo ""
+
+# 4.1 Git
+
+echo "  ── 4.1 Git 安全 ──"
+if command -v gitleaks &> /dev/null; then
+  echo "  运行 gitleaks 扫描..."
+  gitleaks detect --source . --verbose 2>&1 | head -15 || echo "    gitleaks 未发现泄露或已配置" >&2
+  echo ""
+else
+  echo "  [4-1-1] gitleaks 未安装 ${YELLOW}⏳ 跳过${NC} (建议安装: brew install gitleaks)"
+  RESULTS+=("|4-1-1|Git 敏感信息扫描|高危|⏳ 跳过|请安装 gitleaks|")
+  ((WARNING++))
+fi
+
+# 4.2 部署
+
+echo "  ── 4.2 部署安全 ──"
+if [ -n "$TARGET_URL" ]; then
+  echo "  检查部署安全响应头 ($TARGET_URL)..."
+  HEADERS=$(curl -I -s "$TARGET_URL" 2>/dev/null || echo "")
+
+  if echo "$HEADERS" | grep -qi "strict-transport-security"; then
+    echo "    [4-2-4] HSTS ${GREEN}✅ 已配置${NC}"
+    RESULTS+=("|4-2-4|HTTPS + HSTS|必查|✅ 已配置||")
+    ((PASSED++))
+  else
+    echo "    [4-2-4] HSTS ${RED}❌ 未配置${NC}"
+    RESULTS+=("|4-2-4|HTTPS + HSTS|必查|❌ 未配置|请添加 Strict-Transport-Security|")
+    ((FAILED++))
+  fi
+
+  if echo "$HEADERS" | grep -qi "x-frame-options\|frame-ancestors"; then
+    echo "    [1-5-6] Clickjacking ✅ 已防护"
+    RESULTS+=("|1-5-6|Clickjacking 防护|中危|✅ 已配置||")
+    ((PASSED++))
+  else
+    echo "    [1-5-6] Clickjacking ⚠️ 未配置"
+    RESULTS+=("|1-5-6|Clickjacking 防护|中危|⚠️ 未配置|请添加 X-Frame-Options 或 CSP frame-ancestors|")
+    ((WARNING++))
+  fi
+else
+  echo "  [4-2-4] HTTPS + HSTS ${YELLOW}⏳ 待验证${NC} (使用 --url=... 进行远程检查)"
+  RESULTS+=("|4-2-4|HTTPS + HSTS|必查|⏳ 待验证|使用 --url= 参数进行远程检查|")
+  ((WARNING++))
+fi
+
+grep_check "4-2-1" "调试模式关闭" "高危" "NODE_ENV\s*=\s*['\"]development['\"]|DEBUG\s*=\s*True|app\.debug\s*=\s*True"
+echo ""
+
+# ==========================================
+# 总结
+# ==========================================
+
+echo ""
+echo "╔════════════════════════════════════════════════════════════════╗"
+echo "║                        📊 审查总结                              ║"
+echo "╠════════════════════════════════════════════════════════════════╣"
+printf  "║  ✅ 通过:      %3d                                             ║\n" $PASSED
+printf  "║  ❌ 不通过:    %3d                                             ║\n" $FAILED
+printf  "║  ⚠️  待复核:    %3d                                             ║\n" $WARNING
+echo "╚════════════════════════════════════════════════════════════════╝"
+echo ""
+
+if [ $FAILED -gt 0 ]; then
+  echo "  ${RED}⚠️  发现 $FAILED 项未通过，建议修复后再部署${NC}"
+fi
+
+if [ $WARNING -gt 0 ]; then
+  echo "  ${YELLOW}⚠️  发现 $WARNING 项需人工复核${NC}"
+fi
+
+echo ""
+echo "  📄 报告已保存至: ${CYAN}$REPORT_FILE${NC}"
+echo ""
+
+# ==========================================
+# 生成 Markdown 报告
+# ==========================================
+
+cat > "$REPORT_FILE" << 'EOF'
+# 代码安全审查报告
+
+EOF
+
+cat >> "$REPORT_FILE" << EOF
+**项目:** $PROJECT_NAME  
+**路径:** $(pwd)  
+**时间:** $(date '+%Y-%m-%d %H:%M:%S')  
+**技术栈:** $TECH_STACK
+
+## 执行摘要
+
+| 指标 | 数量 |
+|------|------|
+| ✅ 通过 | $PASSED |
+| ❌ 不通过 | $FAILED |
+| ⚠️ 警告/待验证 | $WARNING |
+| ⏳ 跳过 | $SKIPPED |
+| **总计** | **$((PASSED + FAILED + WARNING + SKIPPED))** |
+
+EOF
+
+if [ $FAILED -gt 0 ]; then
+  cat >> "$REPORT_FILE" << EOF
+> ⚠️ **发现 $FAILED 项未通过，建议修复后再部署**
+
+EOF
+fi
+
+cat >> "$REPORT_FILE" << 'EOF'
+## 一票否决检查清单
+
+以下 17 项必须全部通过，否则不得部署：
+
+- [ ] 1-1-1 SQL 注入防护（参数化查询）
+- [ ] 1-1-3 命令注入防护
+- [ ] 1-2-1 登录态全覆盖
+- [ ] 1-2-4 水平越权防护
+- [ ] 1-2-5 垂直越权防护
+- [ ] 1-3-1 无硬编码密钥
+- [ ] 1-3-3 错误信息脱敏（生产环境）
+- [ ] 1-4-1 文件上传安全校验
+- [ ] 1-5-1 / 1-5-3 XSS 防护（输出编码 + DOM 型）
+- [ ] 1-5-4 CSRF 防护
+- [ ] 2-1-3 异步异常捕获（防止进程崩溃）
+- [ ] 2-2-1 原子操作（库存/余额等关键字段）
+- [ ] 2-3-2 状态机流转合法性
+- [ ] 2-3-5 数据库事务一致性
+- [ ] 4-2-1 生产调试模式关闭
+- [ ] 4-2-4 HTTPS 强制 + HSTS
+- [ ] 4-2-5 端口暴露最小化
+
+## 详细结果
+
+| 编号 | 检查项 | 优先级 | 结果 | 备注 |
+|:---:|:---|:---:|:---:|:---|
+EOF
+
+for result in "${RESULTS[@]}"; do
+  echo "$result" >> "$REPORT_FILE"
+done
+
+cat >> "$REPORT_FILE" << 'EOF'
+
+## 建议修复优先级
+
+1. **【高危】** 先处理所有标红的不通过项
+2. **【必查】** 确保 must-pass 清单全部勾选
+3. **【中危】** 纳入当前 sprint 修复
+4. **【建议】** 下个迭代周期处理
+
+## 附录: 推荐工具
+
+| 工具 | 用途 | 安装 |
+|------|------|------|
+| gitleaks | Git 历史敏感信息扫描 | `brew install gitleaks` |
+| npm audit | Node.js 依赖漏洞 | 内置 |
+| pip-audit | Python 依赖漏洞 | `pip install pip-audit` |
+| depcheck | 未使用依赖检测 | `npm install -g depcheck` |
+| vulture | Python 死代码检测 | `pip install vulture` |
+| sqlmap | SQL 注入自动化测试 | `pip install sqlmap` |
+
+EOF
+
+if [ -n "$TARGET_URL" ]; then
+  cat >> "$REPORT_FILE" << EOF
+## 远程部署检查结果 ($TARGET_URL)
+
+\`\`\`
+$HEADERS
+\`\`\`
+
+EOF
+fi
+
+cat >> "$REPORT_FILE" << EOF
+---
+*本报告由 code-security-audit /check CLI 自动生成*
+EOF
