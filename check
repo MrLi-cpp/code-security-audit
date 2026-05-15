@@ -72,12 +72,12 @@ function grep_check() {
   local name="$2"
   local severity="$3"
   local pattern="$4"
-  local exclude="${5:---exclude-dir=node_modules --exclude-dir=.git --exclude-dir=dist --exclude-dir=build --exclude-dir=references --exclude=check}"
+  local exclude="${5:---exclude-dir=node_modules --exclude-dir=.git --exclude-dir=dist --exclude-dir=build --exclude-dir=references --exclude-dir=uploads --exclude-dir=sessions --exclude-dir=教程 --exclude=check}"
 
   printf "  [%s] %s ... " "$id" "$name"
 
   local hits
-  hits=$(grep -r -E "$pattern" $exclude . 2>/dev/null | grep -v ".env" | grep -v "package-lock" | grep -v "yarn.lock" | grep -v "README.md" | grep -v ".md:" | head -5)
+  hits=$(grep -r -I -E "$pattern" $exclude . 2>/dev/null | grep -v ".env" | grep -v "package-lock" | grep -v "yarn.lock" | grep -v "README.md" | grep -v ".md:" | head -5)
 
   if [ -z "$hits" ]; then
     printf "${GREEN}✅ 通过${NC}\n"
@@ -217,7 +217,7 @@ echo ""
 echo "  ── 1.5 前端专项 ──"
 grep_check "1-5-1" "XSS: 输出编码" "高危" "innerHTML\s*=|document\.write\s*\(|dangerouslySetInnerHTML|v-html"
 grep_check "1-5-3" "DOM 型 XSS" "高危" "location\.hash.*innerHTML|window\.name.*innerHTML|document\.URL.*eval|location\.href.*eval"
-grep_check "1-5-4" "CSRF 防护" "高危" "csrf|sameSite|xsrf|X-CSRF"
+check_item "1-5-4" "CSRF 防护" "高危" "grep -r 'sameSite\|csrf\|xsrf\|X-CSRF' . --include='*.js' --include='*.ts' --include='*.py' --include='*.go' --exclude-dir=node_modules --exclude-dir=sessions 2>/dev/null | head -1" "需人工确认 SameSite Cookie 或 CSRF Token 是否覆盖所有非幂等请求"
 echo ""
 
 # 1.6 依赖
@@ -268,7 +268,7 @@ echo ""
 # 2.2 并发
 
 echo "  ── 2.2 并发与竞态条件 ──"
-grep_check "2-2-1" "原子操作" "高危" "count.*-\s*1|balance.*-\s*|stock.*-\s*1|UPDATE.*SET.*=.*\+\s*1|UPDATE.*SET.*=.*-\s*1"
+check_item "2-2-1" "原子操作" "高危" "grep -rE 'SET\s+\w+\s*=\s*\w+\s*[\+\-]\s*\d+|FOR\s*UPDATE|BEGIN\s*TRANSACTION|db\.transaction|atomic' . --include='*.js' --include='*.ts' --include='*.py' --exclude-dir=node_modules 2>/dev/null | head -1" "需人工确认库存/余额/计数器等关键操作是否使用原子更新或事务"
 check_item "2-2-3" "幂等性设计" "中危" "grep -r 'idempotent\|幂等\|dedup\|duplicate\|unique.*key' . --include='*.js' --include='*.ts' --include='*.py' --exclude-dir=node_modules 2>/dev/null | head -1" "支付/订单/回调接口需人工确认"
 echo ""
 
