@@ -1,127 +1,128 @@
-# Code Security Audit
+# 代码安全审查 Skill
 
-A systematic code security and quality audit skill for AI agents (OpenClaw / Codex / Claude Code). Designed to run after major refactors or before production deployment.
+一个面向 AI Agent（OpenClaw / Codex / Claude Code）的系统性代码安全与质量审查 Skill。
 
-**67 audit items** across 5 modules, with **17 must-pass veto checks** that block deployment if failed.
+适用于 **大规模重构后自查** 或 **生产环境部署前强制执行**，共 **67 项检查条目**，包含 **17 项一票否决检查**（任何一项未通过均不得合并或部署）。
 
 ---
 
-## 📦 Structure
+## 📦 项目结构
 
 ```
 code-security-audit/
-├── SKILL.md                              ← Core workflow & reporting guide
+├── SKILL.md                              ← 核心工作流与报告指南
 └── references/
-    ├── module-1-injection-auth.md        ← Injection, Auth, Data Leaks, Files, Frontend, Dependencies (29 items)
-    ├── module-2-functional.md            ← Boundaries, Concurrency, Business Logic, Config (16 items)
-    ├── module-3-quality.md               ← Dead Code, Over-engineering, Performance (11 items)
-    ├── module-4-git-deploy.md            ← Git History & Deployment Security (9 items)
-    ├── module-5-execution.md             ← 67-item execution log template
-    └── appendix-tools.md                 ← Tool list, shell commands, must-pass checklist
+    ├── module-1-injection-auth.md        ← 注入/认证/数据泄露/文件/前端/依赖（29项）
+    ├── module-2-functional.md            ← 边界异常/并发竞态/业务逻辑/配置（16项）
+    ├── module-3-quality.md               ← 死代码/过度设计/性能（11项）
+    ├── module-4-git-deploy.md            ← Git历史/部署安全（9项）
+    ├── module-5-execution.md             ← 67项完整执行记录模板
+    └── appendix-tools.md                 ← 工具清单/速查命令/一票否决清单
 ```
 
 ---
 
-## 🎯 Coverage
+## 🎯 覆盖范围
 
-| Module | Focus | Items |
-|--------|-------|-------|
-| **1** | Security Vulnerabilities | 29 |
-| **2** | Functional Logic & Bugs | 16 |
-| **3** | Code Quality & Dead Code | 11 |
-| **4** | Git & Deployment | 9 |
-| **5** | Execution Log Template | 2 (template) |
+| 模块 | 主题 | 条目数 |
+|------|------|--------|
+| **一** | 安全漏洞扫描 | 29 |
+| **二** | 功能逻辑与 Bug 排查 | 16 |
+| **三** | 代码质量与冗余清理 | 11 |
+| **四** | 版本控制与部署安全 | 9 |
+| **五** | 检查执行与记录 | 2（模板） |
 
-### Module 1 — Security Vulnerabilities
+### 模块一 — 安全漏洞扫描
 
-- **Injection:** SQL, NoSQL, Command, LDAP/XPath
-- **Authentication:** Login coverage, password hashing (bcrypt/Argon2), JWT/Session security, horizontal/vertical privilege escalation, 2FA
-- **Sensitive Data:** Hardcoded secrets, `.env` protection, error/log sanitization, response minimization
-- **File & Path:** Upload validation (type/size/magic number), storage isolation, path traversal, static resource exposure
-- **Frontend:** XSS (output encoding & DOM-based), CSRF, SRI, Clickjacking
-- **Dependencies:** CVE scanning, version locking, deprecated deps
+- **注入类漏洞：** SQL 注入、NoSQL 注入、命令注入、LDAP/XPath 注入
+- **认证与授权：** 登录态全覆盖、密码存储安全（bcrypt/Argon2）、JWT/Session 策略、水平/垂直越权、敏感操作二次验证
+- **敏感数据泄露：** 硬编码密钥排查、`.env` 文件保护、错误信息脱敏、日志脱敏、API 响应数据最小化
+- **文件与路径安全：** 上传校验（类型/MIME/魔数/大小）、上传文件隔离、目录遍历防护、静态资源暴露检查
+- **前端专项：** XSS 输出编码、富文本 XSS 过滤、DOM 型 XSS、CSRF 防护、第三方脚本 SRI、Clickjacking 防护
+- **依赖与供应链：** CVE 漏洞扫描、版本锁定、废弃依赖排查
 
-### Module 2 — Functional Logic
+### 模块二 — 功能逻辑与 Bug 排查
 
-- **Boundary & Exception:** Input validation, null/edge cases, async exception catching, fallback strategies, unified error handling
-- **Concurrency & Race Conditions:** Atomic operations, TOCTOU prevention, idempotency, optimistic/pessimistic locking
-- **Business Logic:** Schema migrations, state machine validity, webhook signature verification, infinite loop prevention, database transactions
-- **Configuration:** Environment isolation, hardcoded cleanup, CORS whitelist
+- **边界与异常处理：** 输入校验全覆盖、空值与边界条件、异步异常捕获、外部依赖降级、错误处理统一
+- **并发与竞态条件：** 原子操作、TOCTOU 竞态窗口防护、幂等性设计、乐观锁/悲观锁
+- **业务逻辑完整性：** 数据兼容性与迁移脚本、状态机流转合法性、回调签名校验、死循环/无限递归、数据库事务一致性
+- **配置与环境：** 环境隔离、硬编码清理、CORS 白名单精确配置
 
-### Module 3 — Code Quality
+### 模块三 — 代码质量与冗余清理
 
-- Dead code, unused dependencies, deprecated endpoints, debug statements, temp files
-- Duplicate logic abstraction, over-engineering, unused CSS
-- N+1 queries, streaming for large files, lazy loading, index coverage
+- 注释代码清理、未引用模块清理、废弃端点清理、调试语句清理、临时文件清理
+- 重复逻辑抽象、过度设计评估、样式冗余清理
+- N+1 查询排查、大文件流式处理、前端懒加载配置、新增查询索引覆盖
 
-### Module 4 — Git & Deployment
+### 模块四 — 版本控制与部署安全
 
-- Git history secret scanning, commit message conventions, large file detection
-- Debug mode off, HTTP method restrictions, HTTPS + HSTS, security headers, port minimization, version hiding
-
----
-
-## ⚠️ 17 Must-Pass Veto Checks
-
-Any single failure blocks deployment:
-
-| # | Check |
-|---|-------|
-| 1-1-1 | SQL Injection protected (parameterized queries) |
-| 1-1-3 | Command Injection protected |
-| 1-2-1 | Login coverage complete |
-| 1-2-4 | Horizontal privilege escalation prevented |
-| 1-2-5 | Vertical privilege escalation prevented |
-| 1-3-1 | No hardcoded secrets |
-| 1-3-3 | Production errors sanitized |
-| 1-4-1 | File upload validated |
-| 1-5-1 / 1-5-3 | XSS protected (output encoding + DOM-based) |
-| 1-5-4 | CSRF protected |
-| 2-1-3 | Async exceptions caught (prevent crash) |
-| 2-2-1 | Atomic operations for critical fields (inventory/balance) |
-| 2-3-2 | State machine transitions valid |
-| 2-3-5 | Database transactions consistent |
-| 4-2-1 | Debug mode OFF in production |
-| 4-2-4 | HTTPS + HSTS enabled |
-| 4-2-5 | Ports minimized (no DB/Redis/admin public exposure) |
+- Git 历史敏感信息泄露扫描、提交信息规范、大文件误提交排查
+- 调试模式关闭、HTTP 方法限制、HTTPS 与 HSTS、安全响应头配置、端口暴露最小化、服务版本隐藏
 
 ---
 
-## 🛠️ Quick Commands
+## ⚠️ 17 项一票否决检查
 
-See `references/appendix-tools.md` for the full list. Here are the most common:
+以下检查项属于 **"一票否决"** 级别，任何一项未通过均不得合并至主分支或部署生产环境：
+
+| 编号 | 检查项 |
+|:---:|:---|
+| 1-1-1 | SQL 注入防护（参数化查询） |
+| 1-1-3 | 命令注入防护 |
+| 1-2-1 | 登录态全覆盖 |
+| 1-2-4 | 水平越权防护 |
+| 1-2-5 | 垂直越权防护 |
+| 1-3-1 | 无硬编码密钥 |
+| 1-3-3 | 错误信息脱敏（生产环境） |
+| 1-4-1 | 文件上传安全校验 |
+| 1-5-1 / 1-5-3 | XSS 防护（输出编码 + DOM 型） |
+| 1-5-4 | CSRF 防护 |
+| 2-1-3 | 异步异常捕获（防止进程崩溃） |
+| 2-2-1 | 原子操作（库存/余额等关键字段） |
+| 2-3-2 | 状态机流转合法性 |
+| 2-3-5 | 数据库事务一致性 |
+| 4-2-1 | 生产调试模式关闭 |
+| 4-2-4 | HTTPS 强制 + HSTS |
+| 4-2-5 | 端口暴露最小化 |
+
+---
+
+## 🛠️ 常用速查命令
+
+详见 `references/appendix-tools.md`，以下为最常用命令：
 
 ```bash
-# Dependency audit
+# 依赖漏洞扫描
 npm audit --audit-level=high              # Node.js
 pip-audit                                  # Python
 
-# Git secret scan
+# Git 敏感信息扫描
 gitleaks detect --source . --verbose
 
-# Unused code
+# 未使用代码检测
 depcheck                                   # Node.js
 vulture . --min-confidence 80              # Python
 
-# Deployment headers
+# 部署安全响应头检查
 curl -I -s https://your-domain.com
 ```
 
 ---
 
-## 📝 Usage
+## 📝 使用方法
 
-1. Install as an OpenClaw / Codex skill
-2. Trigger with phrases like:
+1. 作为 OpenClaw / Codex Skill 安装
+2. 使用以下话术触发：
    - *"帮我安全审查一下这个项目"*
    - *"security audit"*
    - *"deploy check"*
    - *"post-refactor audit"*
-3. The agent will:
-   - Identify your tech stack
-   - Run automated scans (npm audit, gitleaks, etc.)
-   - Perform manual code review for 【高危】and 【必查】items
-   - Generate a structured Markdown report with pass/fail/risk-accepted status
+   - *"安全检查"*
+3. Agent 将执行以下流程：
+   - 识别项目技术栈
+   - 运行自动化扫描（npm audit、gitleaks 等）
+   - 对【高危】和【必查】项执行人工代码审查
+   - 生成结构化 Markdown 报告（通过/不通过/待验证/不适用/已接受风险）
 
 ---
 
