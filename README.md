@@ -1,6 +1,6 @@
 # 代码安全审查 Skill
 
-一个面向 AI Agent（OpenClaw / Codex / Claude Code）的系统性代码安全与质量审查 Skill。
+一个面向 AI Agent（OpenClaw / Codex / Claude Code）的系统性代码安全与质量审查 Skill，同时提供独立的 CLI 工具 `/check`。
 
 适用于 **大规模重构后自查** 或 **生产环境部署前强制执行**，共 **67 项检查条目**，包含 **17 项一票否决检查**（任何一项未通过均不得合并或部署）。
 
@@ -10,7 +10,9 @@
 
 ```
 code-security-audit/
-├── SKILL.md                              ← 核心工作流与报告指南
+├── check                                 ← 🖥️ CLI 工具（可独立运行）
+├── SKILL.md                              ← AI Agent 核心工作流
+├── README.md                             ← 本文档
 └── references/
     ├── module-1-injection-auth.md        ← 注入/认证/数据泄露/文件/前端/依赖（29项）
     ├── module-2-functional.md            ← 边界异常/并发竞态/业务逻辑/配置（16项）
@@ -19,6 +21,83 @@ code-security-audit/
     ├── module-5-execution.md             ← 67项完整执行记录模板
     └── appendix-tools.md                 ← 工具清单/速查命令/一票否决清单
 ```
+
+---
+
+## 🖥️ /check CLI 命令行工具
+
+可独立运行的安全审查 CLI，无需安装任何依赖（仅需 bash + 基础 Unix 工具）。
+
+### 快速开始
+
+```bash
+# 克隆仓库
+git clone https://github.com/MrLi-cpp/code-security-audit.git
+cd code-security-audit
+
+# 运行审查（当前目录）
+./check
+
+# 审查指定项目
+./check /path/to/your/project
+
+# 审查 + 远程部署安全检查
+./check /path/to/project --url=https://your-site.com
+```
+
+### CLI 功能
+
+| 功能 | 说明 |
+|------|------|
+| 自动检测技术栈 | 通过 `package.json` / `requirements.txt` / `go.mod` 识别 |
+| 4 大模块扫描 | 安全漏洞 / 功能逻辑 / 代码质量 / Git & 部署 |
+| grep 模式匹配 | 自动搜索可疑代码模式（SQL 注入、XSS、硬编码密钥等） |
+| 工具集成 | 自动运行 `npm audit`、`gitleaks`（如已安装） |
+| 远程检查 | `--url` 参数检查部署安全响应头（HSTS/Clickjacking 等） |
+| 结构化报告 | 自动生成 Markdown 报告，含一票否决清单 |
+
+### CLI 输出示例
+
+```
+╔════════════════════════════════════════════════════════════════╗
+║           🔒 代码安全审查 — Code Security Audit                ║
+║              项目: my-website                                  ║
+║              时间: 2026-05-15 17:00:00                        ║
+╚════════════════════════════════════════════════════════════════╝
+
+📦 检测到技术栈: Node.js
+
+━━━ 模块一: 安全漏洞扫描 ━━━
+  [1-1-1] SQL 注入: 参数化查询 ... ✅ 通过
+  [1-1-3] 命令注入防护 ... ✅ 通过
+  [1-3-1] 硬编码密钥排查 ... ❌ 不通过
+      发现匹配:
+        → ./server.js:const API_KEY = "sk-abc123..."
+  ...
+
+📊 审查总结
+  ✅ 通过: 25    ❌ 不通过: 2    ⚠️ 待复核: 4
+
+📄 报告已保存至: security-audit-report-20260515-170000.md
+```
+
+---
+
+## 🤖 AI Agent Skill 使用
+
+作为 OpenClaw / Codex / Claude Code Skill 安装后，使用以下话术触发：
+
+- *"帮我安全审查一下这个项目"*
+- *"security audit"*
+- *"deploy check"*
+- *"post-refactor audit"*
+- *"安全检查"*
+
+Agent 将执行：
+1. 识别项目技术栈
+2. 运行自动化扫描（npm audit、gitleaks 等）
+3. 对【高危】和【必查】项执行人工代码审查
+4. 生成结构化 Markdown 报告（通过/不通过/待验证/不适用/已接受风险）
 
 ---
 
@@ -106,23 +185,6 @@ vulture . --min-confidence 80              # Python
 # 部署安全响应头检查
 curl -I -s https://your-domain.com
 ```
-
----
-
-## 📝 使用方法
-
-1. 作为 OpenClaw / Codex Skill 安装
-2. 使用以下话术触发：
-   - *"帮我安全审查一下这个项目"*
-   - *"security audit"*
-   - *"deploy check"*
-   - *"post-refactor audit"*
-   - *"安全检查"*
-3. Agent 将执行以下流程：
-   - 识别项目技术栈
-   - 运行自动化扫描（npm audit、gitleaks 等）
-   - 对【高危】和【必查】项执行人工代码审查
-   - 生成结构化 Markdown 报告（通过/不通过/待验证/不适用/已接受风险）
 
 ---
 
